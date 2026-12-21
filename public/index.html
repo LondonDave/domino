@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dominoes</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #1d2b24; color: #eee; }
+  #front { padding: 40px; font-size: 18px; }
+  #front select { font-size: 18px; margin-left: 8px; }
+  #wrap { display: flex; gap: 12px; padding: 10px; align-items: flex-start; }
+  #table { position: relative; width: 1080px; height: 860px; background: radial-gradient(#2f7a4c, #1d5434); border-radius: 24px; box-shadow: inset 0 0 40px #0008; flex: none; }
+  .plate { position: absolute; padding: 4px 10px; border-radius: 8px; background: #0006; font-weight: 600; white-space: nowrap; }
+  .plate.turn { background: #f3c93d; color: #222; }
+  .plate.off { opacity: .45; }
+  .plate small { font-weight: 400; opacity: .8; }
+  .hand { position: absolute; display: flex; gap: 4px; }
+  .hand.side { flex-direction: column; }
+  .back { background: #f5f1dc; border: 1px solid #555; border-radius: 4px; box-shadow: 1px 1px 2px #0006; }
+  .back::after { content: ''; display: block; margin: 3px; height: calc(100% - 6px); background: repeating-linear-gradient(45deg, #8a2a2a, #8a2a2a 3px, #a33 3px, #a33 6px); border-radius: 2px; }
+  .tile { position: relative; flex: none; }
+  .tile > i { position: absolute; left: 50%; top: 50%; background-image: url(domino.jpg); background-repeat: no-repeat; border-radius: 4px; box-shadow: 1px 1px 3px #0007; }
+  #me .tile { cursor: default; transition: transform .1s; }
+  #me .tile.ok { cursor: pointer; }
+  #me .tile.ok > i { box-shadow: 0 0 0 3px #f3c93d, 1px 1px 3px #0007; }
+  #me .tile.ok:hover { transform: translateY(-8px); }
+  #me .tile.dim { opacity: .55; }
+  #me .tile.sel { transform: translateY(-14px); }
+  #line { position: absolute; left: 100px; top: 124px; width: 880px; height: 628px; }
+  #line .tile { position: absolute; }
+  #line .tile.last > i { box-shadow: 0 0 0 2px #f3c93d, 1px 1px 3px #0007; }
+  #choose { position: absolute; right: 14px; top: 780px; width: 170px; text-align: center; }
+  #banner { position: absolute; left: 50%; top: 380px; transform: translateX(-50%); text-align: center; background: #000b; padding: 14px 24px; border-radius: 12px; font-size: 22px; font-weight: 700; text-shadow: 0 2px 4px #000; pointer-events: none; }
+  #banner button { pointer-events: auto; }
+  button { font-size: 16px; padding: 6px 14px; border-radius: 6px; border: 0; background: #f3c93d; color: #222; cursor: pointer; margin: 4px; }
+  #side { width: 330px; display: flex; flex-direction: column; gap: 10px; }
+  #score { background: #0004; border-radius: 10px; padding: 10px 14px; }
+  #score .row { display: flex; justify-content: space-between; font-size: 18px; margin: 4px 0; }
+  #score .row.us { color: #f3c93d; }
+  #log { width: 100%; height: 680px; box-sizing: border-box; background: #0005; color: #eee; border: 0; border-radius: 10px; padding: 8px; font: 13px/1.4 system-ui, sans-serif; resize: none; }
+  #chat { width: 100%; box-sizing: border-box; font-size: 15px; padding: 6px; border-radius: 6px; border: 0; }
+  #status { font-size: 13px; opacity: .7; }
+</style>
+</head>
+<body>
+<div id="front">
+  <label for="who">Who are you?</label>
+  <select id="who">
+    <option value="" selected disabled>Select name...</option>
+    <option>Andy</option><option>Chris</option><option>Dave</option><option>Nick</option>
+  </select>
+</div>
+
+<div id="wrap" hidden>
+  <div id="table"></div>
+  <div id="side">
+    <div id="score"></div>
+    <textarea id="log" readonly></textarea>
+    <input id="chat" placeholder="Chat... (Enter to send)">
+    <div id="status"></div>
+  </div>
+</div>
+
+<script>
+// ---- sprite: domino.jpg is a 4 x 7 grid of vertical tiles, low number on top, in this order ----
+const ALL_TILES = [];
+for (let a = 0; a <= 6; a++) for (let b = a; b <= 6; b++) ALL_TILES.push(a + '-' + b);
+const SPRITE_W = 474, SPRITE_H = 478, CELL_W = 52, CELL_H = 103;
+const COL_X = [14, 81, 147, 213, 280, 346, 413], ROW_Y = [20, 132, 246, 359];
+
+// A tile showing a then b. orient 'v': a on top; 'h': a on the left. h = drawn length of the tile in px.
+function tileEl(a, b, orient, h) {
+  const lo = Math.min(a, b), hi = Math.max(a, b);
+  const idx = ALL_TILES.indexOf(lo + '-' + hi);
+  const k = h / CELL_H, w = CELL_W * k;
+  // the sprite tile is vertical with lo on top: rotate it to put a where it was asked for
+  let rot = 0;
+  if (orient === 'v') rot = a === lo ? 0 : 180;
+  else rot = a === lo ? -90 : 90;
+  if (a === b && orient === 'h') rot = 90;
+  const outer = document.createElement('div');
+  outer.className = 'tile';
+  outer.style.width = (orient === 'v' ? w : h) + 'px';
+  outer.style.height = (orient === 'v' ? h : w) + 'px';
+  const i = document.createElement('i');
+  i.style.width = w + 'px';
+  i.style.height = h + 'px';
+  i.style.backgroundSize = `${SPRITE_W * k}px ${SPRITE_H * k}px`;
+  i.style.backgroundPosition = `${-COL_X[idx % 7] * k}px ${-ROW_Y[Math.floor(idx / 7)] * k}px`;
+  i.style.transform = `translate(-50%, -50%) rotate(${rot}deg)`;
+  outer.appendChild(i);
+  return outer;
+}
+
+function backEl(w, h) {
+  const d = document.createElement('div');
+  d.className = 'back';
+  d.style.width = w + 'px';
+  d.style.height = h + 'px';
+  return d;
+}
+
+const T = document.getElementById('table');
+let myName = '', state = null, ws = null, selected = null;
+
+// Screen position of each seat: me at the bottom, then clockwise (to my left) left, top, right
+function slotOf(seat) {
+  const mySeat = state.seat || 1;
+  return (seat - mySeat + 4) % 4;   // 0 bottom, 1 left, 2 top, 3 right
+}
+
+const PLATE_POS = [
+  { left: 14, top: 800 }, { left: 14, top: 14 }, { left: 420, top: 14 }, { right: 14, top: 14 },
+];
+
+function render() {
+  const s = state;
+  T.innerHTML = '';
+  const myTeam = s.seat > 0 ? (s.seat - 1) % 2 : 0;
+
+  // name plates and hands
+  for (let seat = 1; seat <= 4; seat++) {
+    const slot = slotOf(seat), hand = s.hands[seat - 1];
+    const plate = document.createElement('div');
+    plate.className = 'plate' + (s.turn === seat ? ' turn' : '') + (s.connected[seat - 1] ? '' : ' off');
+    const tag = s.poser === seat ? ' <small>(pose)</small>' : '';
+    const pip = s.pips ? ` <small>${s.pips[seat - 1]} pips</small>` : '';
+    plate.innerHTML = esc(s.players[seat - 1]) + tag + pip;
+    Object.assign(plate.style, px(PLATE_POS[slot]));
+    T.appendChild(plate);
+
+    const h = document.createElement('div');
+    h.className = 'hand' + (slot === 1 || slot === 3 ? ' side' : '');
+    if (slot === 0) { h.id = 'me'; Object.assign(h.style, { left: '0', right: '0', top: '762px', justifyContent: 'center' }); }
+    if (slot === 1) Object.assign(h.style, { left: '24px', top: '60px' });
+    if (slot === 2) Object.assign(h.style, { left: '0', right: '0', top: '54px', justifyContent: 'center' });
+    if (slot === 3) Object.assign(h.style, { right: '24px', top: '60px' });
+
+    if (Array.isArray(hand)) {
+      for (const t of hand) {
+        const [a, b] = t.split('-').map(Number);
+        const big = slot === 0;
+        const el = tileEl(a, b, slot === 1 || slot === 3 ? 'h' : 'v', big ? 86 : 64);
+        if (big) {
+          const sides = s.moves[t];
+          if (sides) {
+            el.classList.add('ok');
+            if (selected === t) el.classList.add('sel');
+            el.onclick = () => clickTile(t, sides);
+          } else if (s.turn === s.seat) el.classList.add('dim');
+        }
+        h.appendChild(el);
+      }
+    } else {
+      for (let n = 0; n < hand; n++) h.appendChild(slot === 2 ? backEl(28, 56) : backEl(56, 28));
+    }
+    T.appendChild(h);
+  }
+
+  drawLine(s.line);
+
+  // choose an end when the selected tile fits both
+  if (selected && s.moves[selected] && s.moves[selected].length > 1) {
+    const c = document.createElement('div');
+    c.id = 'choose';
+    const L = s.line[0][0], R = s.line[s.line.length - 1][1];
+    c.innerHTML = `<button data-side="L">On the ${L} (start)</button><button data-side="R">On the ${R} (end)</button>`;
+    c.querySelectorAll('button').forEach(b => b.onclick = () => send({ action: 'Play', tile: selected, side: b.dataset.side }));
+    T.appendChild(c);
+  }
+
+  // end of game / match
+  if (s.gameOver) {
+    const b = document.createElement('div');
+    b.id = 'banner';
+    const r = s.result, team = r.team >= 0 ? teamName(r.team) : '';
+    let text = r.kind === 'domino' ? `${esc(s.players[r.seat - 1])} dominoes! ${esc(team)} score ${r.points}`
+      : r.team >= 0 ? `Blocked (${r.teamPips.join(' v ')} pips): ${esc(team)} score ${r.points}`
+      : `Blocked and drawn (${r.teamPips.join(' v ')} pips): no score`;
+    if (s.matchOver) text += `<br>${esc(teamName(s.winner))} win the match!<br><button id="newmatch">New match</button>`;
+    else text += `<br><button id="next">Next game</button> <span id="count"></span>`;
+    b.innerHTML = text;
+    T.appendChild(b);
+    const nx = document.getElementById('next'), nm = document.getElementById('newmatch');
+    if (nx) nx.onclick = () => send({ action: 'NextGame' });
+    if (nm) nm.onclick = () => send({ action: 'NewMatch' });
+  }
+
+  // score panel
+  const sc = document.getElementById('score');
+  sc.innerHTML = `<div>Match ${s.matchNo}, game ${s.gameNo} &middot; first to ${s.target}</div>` +
+    [0, 1].map(t => `<div class="row${t === myTeam && s.seat ? ' us' : ''}"><span>${esc(teamName(t))}</span><b>${s.scores[t]}</b></div>`).join('');
+
+  const log = document.getElementById('log');
+  const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
+  log.value = s.log;
+  if (atBottom) log.scrollTop = log.scrollHeight;
+
+  document.getElementById('status').textContent = s.seat ? '' : 'You are not seated (watching).';
+}
+
+// The line of play, laid as on a real table: the pose sits in the middle of #line and never moves,
+// and each end grows outwards from it. When an end nears the edge it turns through 90 degrees and
+// runs down (the right-hand end) or up (the left-hand end) for at least two tiles, then turns through
+// 90 degrees again to run back on a new row. A tile keeps its place once it is down.
+// No turn is made on a double or on the tile after one: those carry on straight. Doubles stand crosswise.
+const SLOT_L = 60, SLOT_W = 30, DRAW_L = 58;   // slot = space a tile takes; tiles are drawn slightly smaller
+// A row starts its turn this far short of the edge, to leave room for doubles and the tiles after them
+const LINE_W = 880, LINE_H = 628, RESERVE = 150;
+const MIN_LEG = 2;   // tiles laid after a turn before the next turn
+
+// Lay out one arm, going right from the pose. Coordinates are relative to the pose centre.
+// arm: [[near, far], ...] with near = the number that touches the tile before.
+// Returns rects { x, y, w, h, first, second }: first = number on the left (or top).
+function layArm(arm, poseHalf, poseDouble) {
+  const L = SLOT_L, W = SLOT_W, maxX = LINE_W / 2 - 4, minX = -maxX;
+  // across: running along a row, the open end at x on the row's centre line y, going dir (+1 right, -1 left)
+  // down: running down a column centred on x, the open end at y
+  let across = true, x = poseHalf, y = 0, dir = 1, prevDouble = poseDouble, count = MIN_LEG;
+  const out = [];
+  for (const [near, far] of arm) {
+    const dbl = near === far;
+    const canTurn = !dbl && !prevDouble && count >= MIN_LEG;
+    if (across) {
+      const len = dbl ? W : L;
+      const reach = dir > 0 ? x + len - maxX : minX - (x - len);   // > 0: past the edge
+      if (canTurn && reach > -RESERVE) {
+        // first turn: a tile hanging down from the end of the row
+        const top = y + W / 2;
+        out.push({ x: dir > 0 ? x - W : x, y: top, w: W, h: L, first: near, second: far, turn: true });
+        x = dir > 0 ? x - W / 2 : x + W / 2;
+        y = top + L;
+        across = false;
+        count = 1;
+        prevDouble = false;
+        continue;
+      }
+      const left = dir > 0 ? x : x - len;
+      if (dbl) out.push({ x: left, y: y - W, w: W, h: L, first: near, second: far });
+      else out.push({ x: left, y: y - W / 2, w: L, h: W, first: dir > 0 ? near : far, second: dir > 0 ? far : near });
+      x += dir * len;
+    } else if (canTurn) {
+      // second turn: a tile beside the bottom of the column, running back the other way
+      dir = -dir;
+      const start = x + dir * W / 2, rowY = y - W / 2;
+      out.push({ x: dir > 0 ? start : start - L, y: rowY - W / 2, w: L, h: W,
+        first: dir > 0 ? near : far, second: dir > 0 ? far : near, turn: true });
+      x = start + dir * L;
+      y = rowY;
+      across = true;
+      count = 1;
+      prevDouble = false;
+      continue;
+    } else {
+      // down the column; a double lies across it
+      if (dbl) { out.push({ x: x - W, y, w: L, h: W, first: near, second: far }); y += W; }
+      else { out.push({ x: x - W / 2, y, w: W, h: L, first: near, second: far }); y += L; }
+    }
+    count++;
+    prevDouble = dbl;
+  }
+  return out;
+}
+
+function drawLine(line) {
+  const box = document.createElement('div');
+  box.id = 'line';
+  T.appendChild(box);
+  if (!line.length) return;
+  const p = Math.min(state.poseIdx || 0, line.length - 1);   // index of the pose in the line
+  const [pa, pb] = line[p], poseDouble = pa === pb;
+  const poseHalf = poseDouble ? SLOT_W / 2 : SLOT_L / 2;
+  const placed = [];   // { rect, i } with rect relative to the pose centre
+  placed.push({ i: p, rect: poseDouble
+    ? { x: -SLOT_W / 2, y: -SLOT_L / 2, w: SLOT_W, h: SLOT_L, first: pa, second: pb }
+    : { x: -SLOT_L / 2, y: -SLOT_W / 2, w: SLOT_L, h: SLOT_W, first: pa, second: pb } });
+  // right arm: tiles after the pose, each [left, right] with left touching
+  layArm(line.slice(p + 1).map(([a, b]) => [a, b]), poseHalf, poseDouble)
+    .forEach((rect, k) => placed.push({ i: p + 1 + k, rect }));
+  // left arm: tiles before the pose, outwards, laid like a right arm and then turned through 180 degrees
+  layArm(line.slice(0, p).reverse().map(([a, b]) => [b, a]), poseHalf, poseDouble)
+    .forEach((r, k) => placed.push({ i: p - 1 - k, rect: { x: -r.x - r.w, y: -r.y - r.h, w: r.w, h: r.h, first: r.second, second: r.first } }));
+
+  const lastIdx = state.lastPlay && !state.lastPlay.pass ? (state.lastPlay.side === 'L' ? 0 : line.length - 1) : -1;
+  for (const { i, rect: r } of placed) {
+    const horiz = r.w > r.h;
+    const el = tileEl(r.first, r.second, horiz ? 'h' : 'v', DRAW_L);
+    const ew = parseFloat(el.style.width), eh = parseFloat(el.style.height);
+    el.style.left = (LINE_W / 2 + r.x + (r.w - ew) / 2) + 'px';
+    el.style.top = (LINE_H / 2 + r.y + (r.h - eh) / 2) + 'px';
+    if (i === lastIdx) el.classList.add('last');
+    box.appendChild(el);
+  }
+}
+
+function clickTile(t, sides) {
+  if (sides.length === 1) { selected = null; send({ action: 'Play', tile: t, side: sides[0] }); return; }
+  selected = selected === t ? null : t;
+  render();
+}
+
+function teamName(t) { return state.players[t] + ' & ' + state.players[t + 2]; }
+function esc(x) { return String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function px(o) { const r = {}; for (const k in o) r[k] = o[k] + 'px'; return r; }
+function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
+
+// ---- next game countdown ----
+setInterval(() => {
+  const c = document.getElementById('count');
+  if (c && state && state.nextGameAt) {
+    const left = Math.max(0, Math.round((state.nextGameAt - state.serverNow - (Date.now() - state.receivedAt)) / 1000));
+    c.textContent = `(dealing in ${left}s)`;
+  }
+}, 250);
+
+// ---- turn beep ----
+const beep = new Audio('snd0.wav');
+beep.volume = 0.05;   // same as STT: snd0.wav is loud
+let wasMyTurn = false;
+function beepIfMyTurn() {
+  const mine = state.seat > 0 && state.turn === state.seat;
+  if (mine && !wasMyTurn) { beep.currentTime = 0; beep.play().catch(() => {}); }
+  wasMyTurn = mine;
+}
+
+// ---- connection ----
+const WS_BASE = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/';
+function connect() {
+  ws = new WebSocket(WS_BASE + myName);
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.error) { document.getElementById('status').textContent = m.error; return; }
+    state = m;
+    state.receivedAt = Date.now();
+    if (!state.moves[selected]) selected = null;
+    render();
+    beepIfMyTurn();
+  };
+  ws.onopen = () => { document.getElementById('status').textContent = ''; };
+  ws.onclose = () => {
+    document.getElementById('status').textContent = 'Disconnected, reconnecting...';
+    setTimeout(connect, 2000);
+  };
+}
+
+document.getElementById('chat').onkeydown = e => {
+  if (e.key === 'Enter' && e.target.value.trim()) { send({ action: 'Chat', text: e.target.value }); e.target.value = ''; }
+};
+
+document.getElementById('who').onchange = e => {
+  myName = e.target.value.toLowerCase();
+  document.getElementById('front').hidden = true;
+  document.getElementById('wrap').hidden = false;
+  connect();
+};
+</script>
+</body>
+</html>
